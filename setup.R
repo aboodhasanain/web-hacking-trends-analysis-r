@@ -125,3 +125,64 @@ data <- data %>% mutate(Country = recode(Country,
                                          "elsalvador"     = "el salvador",
                                          "americansamoa"  = "american samoa"
 ))
+
+
+# Fill empty IP values with '0.0.0.0'
+data$IP[is.na(data$IP) | data$IP == ""] <- "0.0.0.0"
+
+# Standardize country names by converting "unknown" to "undetectable"
+data$Country[is.na(data$Country) |
+               data$Country %in% c("unknown", "null", "")] <- "undetectable"
+
+# Fix country names that are cut off or spelled in different ways
+data <- data %>% mutate(Country = recode(Country,
+  "united state"   = "united states",
+  "united kingd"   = "united kingdom",
+  "russian fede"   = "russian federation",
+  "czech republ"   = "czech republic",
+  "newzealand"     = "new zealand",
+  "vietnam"        = "viet nam",
+  "korea"          = "south korea",
+  "costarica"      = "costa rica",
+  "saudiarabia"    = "saudi arabia",
+  "elsalvador"     = "el salvador",
+  "americansamoa"  = "american samoa"
+))
+
+# Values that are regions, not countries, cannot be used as a country
+data$Country[data$Country %in% c("europe", "european union", "westeuro",
+                                 "easteuro", "southamerica", "asia")] <- "undetectable"
+
+# Update web server column with missing values
+data$WebServer[is.na(data$WebServer) |
+                 data$WebServer %in% c("unknown", "null", "")] <- "unknown web"
+
+# Update language column with missing values
+data$Lang[is.na(data$Lang) | data$Lang %in% c("null", "")] <- "null lang"
+
+# Update encoding column with missing values
+data$Encoding[is.na(data$Encoding) | data$Encoding == ""] <- "null"
+
+# Update OS column with missing values
+# "netbsdopenbsd" is not a single real OS, so it is treated as unknown too
+data$OS[is.na(data$OS) |
+          data$OS %in% c("unknown", "", "netbsdopenbsd")] <- "unknown OS"
+
+# Remove rows with an unknown OS so they are not counted with the real OS
+data <- data %>% filter(OS != "unknown OS")
+
+# Remove duplicate rows (done AFTER standardizing, so rows that only differed
+# by spaces or upper/lower case are also caught)
+data <- data %>% distinct()
+
+cat("Rows after cleaning:", nrow(data), "\n")
+
+
+#===============================================================================
+# 4. SAVE THE CLEANED DATASET
+#===============================================================================
+
+write.csv(data, cleaned_file, row.names = FALSE)
+
+#_______________________________________________________________________________
+# End of file 1
