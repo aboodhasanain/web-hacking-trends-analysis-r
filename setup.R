@@ -61,3 +61,67 @@ if (length(missing_columns) > 0) {
 }
 
 cat("Rows before cleaning:", nrow(data), "\n")
+
+
+#===============================================================================
+# 3. DATA CLEANING
+#===============================================================================
+
+# Remove completely empty rows and completely empty columns
+data <- data %>% filter(if_any(everything(), ~ !is.na(.)))
+data <- data[, colSums(is.na(data)) < nrow(data)]
+
+# Standardize the date column: remove extra spaces, then convert dd/mm/yyyy
+data$Date <- trimws(data$Date)
+data$Date <- dmy(data$Date)
+
+# Remove rows whose date could not be read (invalid dates)
+data <- data %>% filter(!is.na(Date))
+
+# Ensure numeric columns are correctly formatted.
+# Any non-numeric text (e.g. "unknown") becomes NA.
+# NOTE: missing values are kept as NA (not 0) so that averages and totals are
+# not pulled down by fake zeros. All analyses use na.rm = TRUE.
+to_number <- function(x) {
+  suppressWarnings(as.numeric(gsub("[^0-9.]", "", as.character(x))))
+}
+data$Ransom   <- to_number(data$Ransom)
+data$DownTime <- to_number(data$DownTime)
+data$Loss     <- to_number(data$Loss)
+
+# Validation: negative values are not possible for these columns
+data$Ransom[data$Ransom < 0]     <- NA
+data$DownTime[data$DownTime < 0] <- NA
+data$Loss[data$Loss < 0]         <- NA
+
+# Standardize categorical data by trimming spaces and converting to lowercase
+data <- data %>% mutate(
+  Notify    = trimws(Notify),
+  Country   = tolower(trimws(gsub('"', "", Country))),
+  OS        = tolower(trimws(OS)),
+  WebServer = tolower(trimws(WebServer)),
+  Encoding  = tolower(trimws(Encoding)),
+  Lang      = tolower(trimws(Lang))
+)
+
+# Fill empty IP values with '0.0.0.0'
+data$IP[is.na(data$IP) | data$IP == ""] <- "0.0.0.0"
+
+# Standardize country names by converting "unknown" to "undetectable"
+data$Country[is.na(data$Country) |
+               data$Country %in% c("unknown", "null", "")] <- "undetectable"
+
+# Fix country names that are cut off or spelled in different ways
+data <- data %>% mutate(Country = recode(Country,
+                                         "united state"   = "united states",
+                                         "united kingd"   = "united kingdom",
+                                         "russian fede"   = "russian federation",
+                                         "czech republ"   = "czech republic",
+                                         "newzealand"     = "new zealand",
+                                         "vietnam"        = "viet nam",
+                                         "korea"          = "south korea",
+                                         "costarica"      = "costa rica",
+                                         "saudiarabia"    = "saudi arabia",
+                                         "elsalvador"     = "el salvador",
+                                         "americansamoa"  = "american samoa"
+))
