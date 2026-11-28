@@ -2,6 +2,15 @@
 # LOAD PACKAGES
 #===============================================================================
 
+# Install only the packages that are missing, so this file also runs on its own
+required_packages <- c("dplyr", "lubridate", "ggplot2", "plotly",
+                       "viridis", "scales")
+missing_packages <- required_packages[!(required_packages %in%
+                                          rownames(installed.packages()))]
+if (length(missing_packages) > 0) {
+  install.packages(missing_packages, repos = "https://cloud.r-project.org")
+}
+
 library(dplyr)
 library(lubridate)
 library(ggplot2)
@@ -14,25 +23,114 @@ library(scales)
 # OPEN THE CLEANED DATASET
 #===============================================================================
 
-# Folder that contains the csv files (same folder as in file 1)
-data_folder <- "D:/7aajtak_ya_m7ammad/year 2/SIM1/PFDA/Assignment"
-if (!dir.exists(data_folder)) {
-  data_folder <- getwd()
+# Find the folder this script is saved in, so the csv files are found no
+# matter what the working directory is (works with Rscript, source(),
+# the RStudio "Source" button and running lines one by one in RStudio).
+get_script_folder <- function() {
+  # Run with: Rscript objective1_abdelrahman.R
+  file_arg <- grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE)
+  if (length(file_arg) > 0) {
+    return(dirname(normalizePath(sub("^--file=", "", file_arg[1]),
+                                 winslash = "/", mustWork = FALSE)))
+  }
+  # Run with: source("objective1_abdelrahman.R") or the RStudio "Source" button
+  for (frame in rev(sys.frames())) {
+    if (!is.null(frame$ofile)) {
+      return(dirname(normalizePath(frame$ofile, winslash = "/",
+                                   mustWork = FALSE)))
+    }
+  }
+  # Run line by line inside RStudio
+  if (requireNamespace("rstudioapi", quietly = TRUE) &&
+      rstudioapi::isAvailable()) {
+    path <- tryCatch(rstudioapi::getSourceEditorContext()$path,
+                     error = function(e) "")
+    if (nzchar(path)) {
+      return(dirname(normalizePath(path, winslash = "/", mustWork = FALSE)))
+    }
+  }
+  NULL
 }
 
-cleaned_file <- file.path(data_folder, "hacking_data_cleaned.csv")
+# Places to look for setup.R / the dataset, in order (same as in setup.R)
+candidate_folders <- unique(c(get_script_folder(),
+                              getwd(),
+                              "D:/7aajtak_ya_m7ammad/year 2/SIM1/PFDA/Assignment"))
 
-# Validation: stop with a clear message if the cleaning file was not run yet
+has_project_files <- function(folder) {
+  dir.exists(folder) &&
+    (file.exists(file.path(folder, "setup.R")) ||
+       file.exists(file.path(folder, "hacking_data_cleaned.csv")))
+}
+project_folders <- Filter(has_project_files, candidate_folders)
+
+# Validation: stop with a clear message if the project folder is not found
+if (length(project_folders) == 0) {
+  stop("Cannot find setup.R or 'hacking_data_cleaned.csv'.\n",
+       "Looked in:\n  ", paste(candidate_folders, collapse = "\n  "),
+       "\nKeep this file in the same folder as setup.R and the dataset.")
+}
+project_folder <- project_folders[[1]]
+
+setup_file   <- file.path(project_folder, "setup.R")
+cleaned_file <- file.path(project_folder, "hacking_data_cleaned.csv")
+
+# If the cleaned dataset does not exist yet (or setup.R was changed after it
+# was made), run setup.R first to create it automatically.
+needs_cleaning <- !file.exists(cleaned_file) ||
+  (file.exists(setup_file) && file.mtime(setup_file) > file.mtime(cleaned_file))
+
+if (needs_cleaning) {
+  if (!file.exists(setup_file)) {
+    stop("Cannot find 'hacking_data_cleaned.csv' or setup.R in: ",
+         project_folder)
+  }
+  cat("Cleaned dataset not found or out of date - running setup.R first...\n")
+  source(setup_file)
+}
+
+# Validation: setup.R must have created the cleaned dataset
 if (!file.exists(cleaned_file)) {
-  stop("Cannot find 'hacking_data_cleaned.csv' in: ", data_folder,
-       "\nPlease run 00_setup_and_data_cleaning.R first.")
+  stop("setup.R did not create 'hacking_data_cleaned.csv' in: ",
+       project_folder)
 }
 
 # Read the data after the cleaning process
-data <- read.csv(cleaned_file, stringsAsFactors = FALSE)
+data <- read.csv(cleaned_file, stringsAsFactors = FALSE, encoding = "UTF-8")
+
+# Validation: make sure the columns used below exist
+required_columns <- c("Country", "IP", "OS", "DownTime", "Loss", "Ransom")
+missing_columns <- setdiff(required_columns, colnames(data))
+if (length(missing_columns) > 0) {
+  stop("The cleaned dataset is missing these columns: ",
+       paste(missing_columns, collapse = ", "),
+       "\nDelete 'hacking_data_cleaned.csv' and run this file again.")
+}
 
 # Fix Date format (read.csv reads dates as text)
 data$Date <- as.Date(data$Date, format = "%Y-%m-%d")
+
+# Make sure text and number columns have the right type
+data$Country  <- as.character(data$Country)
+data$IP       <- as.character(data$IP)
+data$OS       <- as.character(data$OS)
+data$DownTime <- suppressWarnings(as.numeric(data$DownTime))
+data$Loss     <- suppressWarnings(as.numeric(data$Loss))
+data$Ransom   <- suppressWarnings(as.numeric(data$Ransom))
+data$Country[is.na(data$Country)] <- "undetectable"
+data$IP[is.na(data$IP)]           <- "0.0.0.0"
+
+cat("Rows loaded for Objective 1:", nrow(data), "\n")
+
+# Helper: only draw a chart when there is data for it, so an empty result
+# shows a message instead of stopping the script
+show_plot <- function(p, plot_data, chart_name) {
+  if (nrow(plot_data) == 0) {
+    message("No data available for: ", chart_name, " (chart skipped)")
+  } else {
+    print(p)
+  }
+}
 
 
 #===============================================================================
@@ -59,7 +157,7 @@ top_countries <- data %>%
 
 # Plot the bar chart
 p <- ggplot(top_countries, aes(x = reorder(Country, -n), y = n)) +
-  geom_bar(stat = "identity", fill = viridis::viridis(nrow(top_countries))) +
+  geom_bar(stat = "identity", fill = viridis::viridis(max(1, nrow(top_countries)))[seq_len(nrow(top_countries))]) +
 
   # Extra feature 2
   # Add the exact number of each bar above it.
@@ -75,7 +173,7 @@ p <- ggplot(top_countries, aes(x = reorder(Country, -n), y = n)) +
     axis.text.y = element_text(size = 10),
     plot.title = element_text(hjust = 0.5, size = 14)
   )
-print(p)
+show_plot(p, top_countries, "Analysis 1")
 
 #_______________________________________________________________________________
 
@@ -84,9 +182,9 @@ print(p)
 # (only countries with at least 30 incidents, so one single incident cannot
 #  put a country at the top)
 avg_downtime <- data %>%
-  filter(Country != "undetectable") %>%
+  filter(Country != "undetectable", !is.na(DownTime)) %>%
   group_by(Country) %>%
-  summarise(AverageDowntime = mean(DownTime, na.rm = TRUE),
+  summarise(AverageDowntime = mean(DownTime),
             Incidents = n()) %>%
   filter(Incidents >= 30) %>%
   slice_max(AverageDowntime, n = 10, with_ties = FALSE)
@@ -95,7 +193,7 @@ avg_downtime <- data %>%
 p <- ggplot(avg_downtime, aes(x = reorder(Country, -AverageDowntime),
                               y = AverageDowntime)) +
   geom_bar(stat = "identity",
-           fill = viridis::viridis(nrow(avg_downtime), option = "magma")) +
+           fill = viridis::viridis(max(1, nrow(avg_downtime)), option = "magma")[seq_len(nrow(avg_downtime))]) +
   geom_text(aes(label = round(AverageDowntime, 1)), vjust = -0.5, size = 3) +
   theme_minimal() +
   labs(
@@ -108,7 +206,7 @@ p <- ggplot(avg_downtime, aes(x = reorder(Country, -AverageDowntime),
     axis.text.y = element_text(size = 10),
     plot.title = element_text(hjust = 0.5, size = 14)
   )
-print(p)
+show_plot(p, avg_downtime, "Analysis 2")
 
 #_______________________________________________________________________________
 
@@ -125,7 +223,7 @@ avg_loss <- data %>%
 # Plot the bar chart
 p <- ggplot(avg_loss, aes(x = reorder(Country, -AverageLoss), y = AverageLoss)) +
   geom_bar(stat = "identity",
-           fill = viridis::viridis(nrow(avg_loss), option = "plasma")) +
+           fill = viridis::viridis(max(1, nrow(avg_loss)), option = "plasma")[seq_len(nrow(avg_loss))]) +
   geom_text(aes(label = round(AverageLoss, 1)), vjust = -0.5, size = 3) +
   theme_minimal() +
   labs(
@@ -138,7 +236,7 @@ p <- ggplot(avg_loss, aes(x = reorder(Country, -AverageLoss), y = AverageLoss)) 
     axis.text.y = element_text(size = 10),
     plot.title = element_text(hjust = 0.5, size = 14)
   )
-print(p)
+show_plot(p, avg_loss, "Analysis 3")
 
 #_______________________________________________________________________________
 
@@ -156,7 +254,7 @@ avg_ransom <- data %>%
 p <- ggplot(avg_ransom, aes(x = reorder(Country, -AverageRansom),
                             y = AverageRansom)) +
   geom_bar(stat = "identity",
-           fill = viridis::viridis(nrow(avg_ransom), option = "cividis")) +
+           fill = viridis::viridis(max(1, nrow(avg_ransom)), option = "cividis")[seq_len(nrow(avg_ransom))]) +
   geom_text(aes(label = round(AverageRansom, 1)), vjust = -0.5, size = 3) +
   theme_minimal() +
   labs(
@@ -169,7 +267,7 @@ p <- ggplot(avg_ransom, aes(x = reorder(Country, -AverageRansom),
     axis.text.y = element_text(size = 10),
     plot.title = element_text(hjust = 0.5, size = 14)
   )
-print(p)
+show_plot(p, avg_ransom, "Analysis 4")
 
 #_______________________________________________________________________________
 
@@ -203,7 +301,7 @@ p <- ggplot(top_10, aes(x = reorder(Country, -AverageIncidentsPerIP),
     axis.text.y = element_text(size = 10),
     plot.title = element_text(hjust = 0.5, size = 14)
   )
-print(p)
+show_plot(p, top_10, "Analysis 5")
 
 #_______________________________________________________________________________
 
@@ -235,7 +333,7 @@ p <- ggplot(filtered_data, aes(x = Country, y = Loss)) +
   theme_minimal() +
   theme(axis.text.x = element_text(angle = 45, hjust = 1),
         legend.position = "none")
-print(p)
+show_plot(p, filtered_data, "Analysis 6")
 
 #_______________________________________________________________________________
 
@@ -287,9 +385,9 @@ continent_downtime <- continent_data %>%
 
   # Extra feature 4.1
   # Calculates the average downtime for each continent
-  filter(Continent != "Other") %>%
+  filter(Continent != "Other", !is.na(DownTime)) %>%
   group_by(Continent) %>%
-  summarise(AverageDowntime = mean(DownTime, na.rm = TRUE))
+  summarise(AverageDowntime = mean(DownTime))
 
 # Extra feature 4.2
 # Creates the heatmap
@@ -309,7 +407,7 @@ p <- ggplot(continent_downtime, aes(x = Continent, y = "", fill = AverageDowntim
     axis.ticks.y = element_blank(),
     axis.text.x = element_text(angle = 45, hjust = 1)
   )
-print(p)
+show_plot(p, continent_downtime, "Analysis 7")
 
 #_______________________________________________________________________________
 
@@ -341,8 +439,20 @@ top_os_overall <- os_analysis %>%
   pull(OS)
 
 # Filter data to include only the top 5 continents and the top OS
+# (groups with no recorded loss at all are removed, as they cannot be plotted)
 os_analysis <- os_analysis %>%
-  filter(Continent %in% top_continents, OS %in% top_os_overall)
+  filter(Continent %in% top_continents, OS %in% top_os_overall,
+         !is.na(AvgLoss))
+
+# Bubble size: scale the number of incidents to a readable marker size
+# (done here instead of plotly's 'size' argument, which prints warnings
+#  for 3D charts)
+os_analysis$BubbleSize <- if (nrow(os_analysis) > 1 &&
+                              length(unique(os_analysis$IncidentFrequency)) > 1) {
+  scales::rescale(os_analysis$IncidentFrequency, to = c(6, 40))
+} else {
+  rep(20, nrow(os_analysis))
+}
 
 #Extra feature 3
 # Create a 3D bubble chart
@@ -351,11 +461,13 @@ plot <- plot_ly(
   x = ~Continent,
   y = ~OS,
   z = ~AvgLoss,
-  size = ~IncidentFrequency,
   type = 'scatter3d',
   mode = 'markers',
-  marker = list(sizemode = 'diameter', opacity = 0.7),
-  color = ~AvgLoss, colors = c("blue", "red")
+  marker = list(size = os_analysis$BubbleSize, sizemode = 'diameter',
+                opacity = 0.7),
+  color = ~AvgLoss, colors = c("blue", "red"),
+  text = ~paste("Incidents:", IncidentFrequency),
+  hoverinfo = "x+y+z+text"
 )
 
 # Apply layout correctly
@@ -370,7 +482,11 @@ plot <- plot %>%
   )
 
 # Show the plot
-print(plot)
+if (nrow(os_analysis) == 0) {
+  message("No data available for: Analysis 8 (chart skipped)")
+} else {
+  print(plot)
+}
 
 #_______________________________________________________________________________
 # End of file
